@@ -1,0 +1,89 @@
+# Dump Manager (coldstore)
+
+An MCP server that keeps dumps (single files such as database dumps) safe in one place, called coldstorage. Dumps are organised by journal, tagged with sparklings, linked into version chains, and grouped into meals. Any project can use the server.
+
+## Terminology
+
+| Term | Meaning |
+|---|---|
+| **Item** | One dump file stored in coldstorage. Identified by a key such as `spacex-a8f3k2x1` (`<journal>-<random>`). |
+| **Journal** | The core category of an item (for example `spacex`). Every item belongs to exactly one journal. |
+| **Recipe** | A short description of what the dump contains. One per item. |
+| **Sparkling** | A tag on an item. An item can have many. |
+| **Parent** | Each item has at most one parent: another item key (a version or child) or a meal name. |
+| **Meal** | A named group of items from any journals. Members can be existing items, fresh items, or a mix. |
+| **Graph** | The tree of an item or meal, with the size of every recipe and subtree. |
+
+## Layout
+
+```
+coldstore/
+  manager.py   core engine: rules, SQLite, manager.json backup
+  shelf.py     file storage: copy in, verify, copy out, remove
+  server.py    MCP server (tools named cold_*)
+.claude/commands/dp.md   the /dp command
+.mcp.json                registers the coldstore server
+```
+
+Data lives in `$COLDSTORE_HOME` (default `~/.coldstore`):
+
+```
+manager.db       main database (SQLite)
+manager.json     full backup of the database, rewritten after every change
+coldstorage/<journal>/<key>/<file>
+```
+
+If `manager.db` is missing and `manager.json` exists, the database is rebuilt from the backup on start. `cold_rebuild_from_json` does the same on demand.
+
+## Setup
+
+```
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+`.mcp.json` starts the server with `.venv/bin/python coldstore/server.py`. Restart Claude Code and approve the `coldstore` server when asked.
+
+## Usage
+
+Use the `/dp` command, or call the `cold_*` tools directly.
+
+```
+/dp store ~/dumps/base.sql spacex "bareminimum base data" sparklings=minimul,pre-experiment
+/dp store ~/dumps/demo.sql spacex "demo data added" sparklings=finalbeforedemo related=spacex-a8f3k2x1
+/dp meal create experimentABC spacex-a8f3k2x1 rocketscience-9d2k4m7q
+/dp graph experimentABC
+/dp restore spacex-a8f3k2x1 ~/restore/
+/dp restore-meal experimentABC ~/restore/
+```
+
+### Tools
+
+| Tool | Purpose |
+|---|---|
+| `cold_store` | Copy one file into coldstorage and return its key. Takes journal, recipe, sparklings, note, related, meal. |
+| `cold_restore` | Copy one item out. |
+| `cold_restore_meal` | Copy every item of a meal out. |
+| `cold_info`, `cold_list` | Show one item, or search by journal, sparklings, meal, text. |
+| `cold_journals`, `cold_meals` | Totals per journal and per meal. |
+| `cold_graph` | Tree with sizes for a meal or an item key. |
+| `cold_tag` | Add or remove sparklings. |
+| `cold_meal_create`, `cold_meal_add`, `cold_meal_remove_item` | Manage meal membership. |
+| `cold_delete_item`, `cold_delete_meal` | Delete, with the safety rules below. |
+| `cold_verify` | Re-hash stored files against the recorded sha256. |
+| `cold_rebuild_from_json` | Reload the database from `manager.json`. |
+
+## Behaviour
+
+- **Parent.** `related` accepts an item key or a meal name. A meal parent also makes the item a member of that meal. `meal` adds membership without making the meal the parent.
+- **Restore location.** An existing folder, or a path ending in `/`, receives `<folder>/<original filename>`. Any other path is used as the exact file name. Existing files are never overwritten unless `force` is set.
+- **Meal restore.** Writes `<location>/<key>/<file>` for each item. It includes the descendants of members by default; pass `include_children=false` for members only.
+- **Graph.** A meal graph covers its members and all their descendants. An item graph shows its ancestors and descendants. Totals count each item once.
+- **Delete rules.** An item cannot be deleted while it has child items or belongs to a meal. A meal cannot be deleted while items have it as their parent. Deleting a meal removes only the grouping; its items stay in coldstorage.
+- **Integrity.** Every copy is hash-checked on the way in. `cold_verify` checks stored files later.
+
+## Limits
+
+- A dump must be a single file. Directories are rejected; archive them first.
+- Files are stored as-is, without compression or deduplication.

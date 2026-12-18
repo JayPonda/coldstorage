@@ -19,6 +19,10 @@ class ShelfError(Exception):
     pass
 
 
+class SlotExists(ShelfError):
+    """Another writer already owns this key's slot."""
+
+
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -46,9 +50,11 @@ class Shelf:
         if not src.is_file():
             raise ShelfError(f"not found: {src}")
         slot = self.slot(journal, key)
-        if slot.exists():
-            raise ShelfError(f"slot already exists: {slot}")
-        slot.mkdir(parents=True)
+        slot.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            slot.mkdir()  # atomic: only one process can create it
+        except FileExistsError:
+            raise SlotExists(f"slot already exists: {slot}")
         dest = slot / src.name
         tmp = slot / (src.name + ".part")
         try:

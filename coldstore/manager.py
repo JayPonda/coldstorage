@@ -18,10 +18,16 @@ import re
 import secrets
 import sqlite3
 import string
+import tempfile
 import time
 from pathlib import Path
 
-from shelf import Shelf, ShelfError
+from shelf import Shelf, ShelfError, SlotExists
+
+try:
+    import fcntl
+except ImportError:  # non-POSIX: no cross-process lock
+    fcntl = None
 
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _ALPHA = string.ascii_lowercase + string.digits
@@ -79,19 +85,32 @@ class Manager:
         self.json_path = self.home / "manager.json"
         self.shelf = Shelf(self.home / "coldstorage")
         fresh = not self.db_path.exists()
-        self.db = sqlite3.connect(self.db_path)
+        self.db = sqlite3.connect(self.db_path, timeout=30)
         self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA busy_timeout=30000")
+        self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
         if fresh and self.json_path.exists():
             self._load_json()
 
     # ---------- backup ----------
     def _dump_json(self):
-        data = {t: [dict(r) for r in self.db.execute(f"SELECT * FROM {t}")] for t in TABLES}
-        data["_saved"] = time.time()
-        tmp = self.json_path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(data, indent=1))
-        os.replace(tmp, self.json_path)
+        """Write the full backup. A file lock serialises writers across processes and the
+        DB is read under the lock, so the last writer always holds the newest state."""
+        with open(self.home / ".backup.lock", "w") as lock:
+            if fcntl:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            data = {t: [dict(r) for r in self.db.execute(f"SELECT * FROM {t}")] for t in TABLES}
+            data["_saved"] = time.time()
+            fd, tmp = tempfile.mkstemp(dir=self.home, prefix="manager.json.", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w") as f:
+                    json.dump(data, f, indent=1)
+                os.replace(tmp, self.json_path)
+            except BaseException:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+                raise
 
     def _load_json(self):
         data = json.loads(self.json_path.read_text())
@@ -165,23 +184,32 @@ class Manager:
         if meal:
             _name(meal, "meal")
             auto_meals.append(meal)
-        key = self._new_key(journal)
-        try:
-            info = self.shelf.put(Path(path), journal, key)
-        except ShelfError as e:
-            raise ColdError(str(e))
-        try:
-            with self.db:
-                self.db.execute("INSERT INTO items VALUES(?,?,?,?,?,?,?,?,?,?)",
-                                (key, journal, recipe, note, parent_kind, parent_ref,
-                                 info["filename"], info["size"], info["sha256"], time.time()))
-                self.db.executemany("INSERT INTO sparklings VALUES(?,?)", [(key, t) for t in tags])
-                for m in dict.fromkeys(auto_meals):
-                    self.db.execute("INSERT OR IGNORE INTO meals VALUES(?,?,?)", (m, "", time.time()))
-                    self.db.execute("INSERT OR IGNORE INTO meal_items VALUES(?,?)", (m, key))
-        except BaseException:
-            self.shelf.remove(journal, key)
-            raise
+        for _ in range(5):  # retry if another process takes the same random key
+            key = self._new_key(journal)
+            try:
+                info = self.shelf.put(Path(path), journal, key)
+            except SlotExists:
+                continue
+            except ShelfError as e:
+                raise ColdError(str(e))
+            try:
+                with self.db:
+                    self.db.execute("INSERT INTO items VALUES(?,?,?,?,?,?,?,?,?,?)",
+                                    (key, journal, recipe, note, parent_kind, parent_ref,
+                                     info["filename"], info["size"], info["sha256"], time.time()))
+                    self.db.executemany("INSERT INTO sparklings VALUES(?,?)", [(key, t) for t in tags])
+                    for m in dict.fromkeys(auto_meals):
+                        self.db.execute("INSERT OR IGNORE INTO meals VALUES(?,?,?)", (m, "", time.time()))
+                        self.db.execute("INSERT OR IGNORE INTO meal_items VALUES(?,?)", (m, key))
+                break
+            except sqlite3.IntegrityError:
+                self.shelf.remove(journal, key)
+                continue
+            except BaseException:
+                self.shelf.remove(journal, key)
+                raise
+        else:
+            raise ColdError("could not allocate a unique key; try again")
         self._dump_json()
         return self._view(self._item(key))
 

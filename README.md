@@ -116,6 +116,7 @@ Use the `/dp` command, or call the `cold_*` tools directly.
 - **Meal restore.** Writes `<location>/<key>/<file>` for each item. It includes the descendants of members by default; pass `include_children=false` for members only.
 - **Graph.** A meal graph covers its members and all their descendants. An item graph shows its ancestors and descendants. Totals count each item once.
 - **Delete rules.** An item cannot be deleted while it has child items or belongs to a meal. A meal cannot be deleted while items have it as their parent. Deleting a meal removes only the grouping; its items stay in coldstorage.
+- **Several projects at once.** Each Claude session starts its own server process, and all of them share one store through `COLDSTORE_HOME`. SQLite runs in WAL mode with a busy timeout, `manager.json` writes are serialised by a file lock, and a key collision is retried. Use absolute paths for dump files, because relative paths resolve against the folder the session started in.
 - **Integrity.** Every copy is hash-checked on the way in. `cold_verify` checks stored files later.
 
 ## Limits

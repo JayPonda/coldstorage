@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "coldstore": {
+      "command": ".venv/bin/python",
+      "args": ["coldstore/server.py"],
+      "env": { "COLDSTORE_HOME": "~/.coldstore" }
+    }
+  }
+}

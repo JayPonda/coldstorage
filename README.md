@@ -43,7 +43,42 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-`.mcp.json` starts the server with `.venv/bin/python coldstore/server.py`. Restart Claude Code and approve the `coldstore` server when asked.
+## Add the MCP server to Claude
+
+Use absolute paths below. `/path/to/coldstorage` is where you cloned this repository.
+
+### Claude Code, this project
+
+`.mcp.json` in this repository already registers the server with relative paths. Open Claude Code in the repository folder, restart it, and approve the `coldstore` server when asked.
+
+### Claude Code, any project
+
+Register the server once at user scope so every project can use it:
+
+```
+claude mcp add coldstore --scope user -- /path/to/coldstorage/.venv/bin/python /path/to/coldstorage/coldstore/server.py
+```
+
+To store data somewhere other than `~/.coldstore`, add `-e COLDSTORE_HOME=/some/absolute/dir` before the `--`.
+
+Check it with `claude mcp list`. Inside Claude Code, `/mcp` shows its status.
+
+### Claude Desktop
+
+Add this to `claude_desktop_config.json` (on macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`), then restart Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "coldstore": {
+      "command": "/path/to/coldstorage/.venv/bin/python",
+      "args": ["/path/to/coldstorage/coldstore/server.py"]
+    }
+  }
+}
+```
+
+The `/dp` command is a Claude Code feature. Copy `.claude/commands/dp.md` into `~/.claude/commands/` to use it in every project. Claude Desktop uses the `cold_*` tools directly.
 
 ## Usage
 

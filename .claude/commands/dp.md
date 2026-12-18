@@ -1,7 +1,7 @@
 ---
 description: Coldstorage dump manager - store, restore, graph, delete dumps by item key, journal, sparklings, meal (backed by coldstore MCP)
 argument-hint: store <file> <journal> <recipe> [sparklings=a,b] [related=<key|meal>] [meal=<name>] [note] | restore <key> <location> | restore-meal <meal> <location> | graph <meal|key> | list ... | info <key> | meal create|add|rm|delete ... | tag <key> ... | delete <key> | verify
-allowed-tools: mcp__coldstore__cold_store, mcp__coldstore__cold_restore, mcp__coldstore__cold_restore_meal, mcp__coldstore__cold_info, mcp__coldstore__cold_list, mcp__coldstore__cold_journals, mcp__coldstore__cold_meals, mcp__coldstore__cold_graph, mcp__coldstore__cold_tag, mcp__coldstore__cold_meal_create, mcp__coldstore__cold_meal_add, mcp__coldstore__cold_meal_remove_item, mcp__coldstore__cold_delete_item, mcp__coldstore__cold_delete_meal, mcp__coldstore__cold_verify, mcp__coldstore__cold_rebuild_from_json
+allowed-tools: mcp__coldstore__cold_store, mcp__coldstore__cold_restore, mcp__coldstore__cold_restore_meal, mcp__coldstore__cold_info, mcp__coldstore__cold_list, mcp__coldstore__cold_journals, mcp__coldstore__cold_meals, mcp__coldstore__cold_graph, mcp__coldstore__cold_tag, mcp__coldstore__cold_meal_create, mcp__coldstore__cold_meal_add, mcp__coldstore__cold_meal_remove_item, mcp__coldstore__cold_delete_item, mcp__coldstore__cold_delete_meal, mcp__coldstore__cold_verify
 ---
 
 Manage dumps through the `coldstore` MCP server. All logic lives in the server; only call its tools. Never copy or hash dump files yourself.

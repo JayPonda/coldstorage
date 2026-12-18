@@ -115,11 +115,5 @@ def cold_verify(key: str = "") -> dict:
     return M().verify(key)
 
 
-@mcp.tool()
-def cold_rebuild_from_json() -> dict:
-    """Wipe the SQLite DB and reload it from manager.json backup."""
-    return M().rebuild_from_json()
-
-
 if __name__ == "__main__":
     mcp.run()

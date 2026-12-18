@@ -18,7 +18,8 @@ An MCP server that keeps dumps (single files such as database dumps) safe in one
 
 ```
 coldstore/
-  manager.py   core engine: rules, SQLite, manager.json backup
+  manager.py   core engine: rules and SQLite
+  migrations.py  versioned schema upgrades
   shelf.py     file storage: copy in, verify, copy out, remove
   server.py    MCP server (tools named cold_*)
 .claude/commands/dp.md   the /dp command
@@ -28,12 +29,16 @@ coldstore/
 Data lives in `$COLDSTORE_HOME` (default `~/.coldstore`):
 
 ```
-manager.db       main database (SQLite)
-manager.json     full backup of the database, rewritten after every change
+manager.db       the database (SQLite, schema version in PRAGMA user_version)
+manager.db.v<N>.bak   copy saved before a schema upgrade
 coldstorage/<journal>/<key>/<file>
 ```
 
-If `manager.db` is missing and `manager.json` exists, the database is rebuilt from the backup on start. `cold_rebuild_from_json` does the same on demand.
+### Schema migrations
+
+The database schema is versioned with `PRAGMA user_version`, and `coldstore/migrations.py` holds an ordered list of upgrade steps. On start the server applies every step the database has not seen, inside one transaction, after saving a copy as `manager.db.v<old>.bak`. Updating the server therefore upgrades an existing store by itself.
+
+To change the structure, append a function to `MIGRATIONS` in `migrations.py`; never edit a shipped one. A database newer than the running code is refused, so an old server cannot damage a store that a newer one upgraded.
 
 ## Setup
 
@@ -107,7 +112,6 @@ Use the `/dp` command, or call the `cold_*` tools directly.
 | `cold_meal_create`, `cold_meal_add`, `cold_meal_remove_item` | Manage meal membership. |
 | `cold_delete_item`, `cold_delete_meal` | Delete, with the safety rules below. |
 | `cold_verify` | Re-hash stored files against the recorded sha256. |
-| `cold_rebuild_from_json` | Reload the database from `manager.json`. |
 
 ## Behaviour
 
@@ -116,7 +120,7 @@ Use the `/dp` command, or call the `cold_*` tools directly.
 - **Meal restore.** Writes `<location>/<key>/<file>` for each item. It includes the descendants of members by default; pass `include_children=false` for members only.
 - **Graph.** A meal graph covers its members and all their descendants. An item graph shows its ancestors and descendants. Totals count each item once.
 - **Delete rules.** An item cannot be deleted while it has child items or belongs to a meal. A meal cannot be deleted while items have it as their parent. Deleting a meal removes only the grouping; its items stay in coldstorage.
-- **Several projects at once.** Each Claude session starts its own server process, and all of them share one store through `COLDSTORE_HOME`. SQLite runs in WAL mode with a busy timeout, `manager.json` writes are serialised by a file lock, and a key collision is retried. Use absolute paths for dump files, because relative paths resolve against the folder the session started in.
+- **Several projects at once.** Each Claude session starts its own server process, and all of them share one store through `COLDSTORE_HOME`. SQLite runs in WAL mode with a busy timeout, only one process runs a migration, and a key collision is retried. Use absolute paths for dump files, because relative paths resolve against the folder the session started in.
 - **Integrity.** Every copy is hash-checked on the way in. `cold_verify` checks stored files later.
 
 ## Limits

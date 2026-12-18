@@ -1,7 +1,7 @@
 """manager: core engine of coldstorage.
 
-SQLite (manager.db) is the main database. manager.json is a full backup,
-rewritten after every change; if the DB file is missing it is rebuilt from it.
+SQLite (manager.db) is the only database. Its schema is versioned and upgraded
+automatically on start by migrations.py.
 
 Terms
   journal   core category. Every item belongs to exactly one.
@@ -12,39 +12,19 @@ Terms
   meal      named group of items from any journals. Membership is separate
             from parent. Setting parent=<meal> also makes the item a member.
 """
-import json
 import os
 import re
 import secrets
 import sqlite3
 import string
-import tempfile
 import time
 from pathlib import Path
 
+from migrations import migrate
 from shelf import Shelf, ShelfError, SlotExists
-
-try:
-    import fcntl
-except ImportError:  # non-POSIX: no cross-process lock
-    fcntl = None
 
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _ALPHA = string.ascii_lowercase + string.digits
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS items(
-  key TEXT PRIMARY KEY, journal TEXT NOT NULL, recipe TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
-  parent_kind TEXT CHECK(parent_kind IN ('item','meal')), parent_ref TEXT,
-  filename TEXT NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL, created REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS sparklings(key TEXT NOT NULL, tag TEXT NOT NULL, PRIMARY KEY(key, tag));
-CREATE TABLE IF NOT EXISTS meals(name TEXT PRIMARY KEY, note TEXT NOT NULL DEFAULT '', created REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS meal_items(meal TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY(meal, key));
-CREATE INDEX IF NOT EXISTS i_parent ON items(parent_kind, parent_ref);
-CREATE INDEX IF NOT EXISTS i_journal ON items(journal);
-CREATE INDEX IF NOT EXISTS i_tag ON sparklings(tag);
-"""
-TABLES = ("items", "sparklings", "meals", "meal_items")
 
 
 class ColdError(Exception):
@@ -82,57 +62,12 @@ class Manager:
         self.home = Path(home or os.environ.get("COLDSTORE_HOME", "~/.coldstore")).expanduser()
         self.home.mkdir(parents=True, exist_ok=True)
         self.db_path = self.home / "manager.db"
-        self.json_path = self.home / "manager.json"
         self.shelf = Shelf(self.home / "coldstorage")
-        fresh = not self.db_path.exists()
         self.db = sqlite3.connect(self.db_path, timeout=30)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA busy_timeout=30000")
         self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.executescript(SCHEMA)
-        if fresh and self.json_path.exists():
-            self._load_json()
-
-    # ---------- backup ----------
-    def _dump_json(self):
-        """Write the full backup. A file lock serialises writers across processes and the
-        DB is read under the lock, so the last writer always holds the newest state."""
-        with open(self.home / ".backup.lock", "w") as lock:
-            if fcntl:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-            data = {t: [dict(r) for r in self.db.execute(f"SELECT * FROM {t}")] for t in TABLES}
-            data["_saved"] = time.time()
-            fd, tmp = tempfile.mkstemp(dir=self.home, prefix="manager.json.", suffix=".tmp")
-            try:
-                with os.fdopen(fd, "w") as f:
-                    json.dump(data, f, indent=1)
-                os.replace(tmp, self.json_path)
-            except BaseException:
-                if os.path.exists(tmp):
-                    os.unlink(tmp)
-                raise
-
-    def _load_json(self):
-        data = json.loads(self.json_path.read_text())
-        with self.db:
-            for t in TABLES:
-                for row in data.get(t, []):
-                    cols = ",".join(row)
-                    self.db.execute(f"INSERT OR REPLACE INTO {t}({cols}) VALUES({','.join('?' * len(row))})",
-                                    list(row.values()))
-
-    def rebuild_from_json(self) -> dict:
-        """Wipe the DB and reload it from manager.json."""
-        if not self.json_path.exists():
-            raise ColdError("manager.json not found")
-        with self.db:
-            for t in TABLES:
-                self.db.execute(f"DELETE FROM {t}")
-        self._load_json()
-        return {"items": self._count("items"), "meals": self._count("meals")}
-
-    def _count(self, t):
-        return self.db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+        self.migration = migrate(self.db, self.db_path)
 
     # ---------- lookups ----------
     def _item(self, key: str):
@@ -210,7 +145,6 @@ class Manager:
                 raise
         else:
             raise ColdError("could not allocate a unique key; try again")
-        self._dump_json()
         return self._view(self._item(key))
 
     # ---------- restore ----------
@@ -339,7 +273,6 @@ class Manager:
                 self.db.execute("INSERT OR IGNORE INTO sparklings VALUES(?,?)", (key, t))
             for t in _tags(remove):
                 self.db.execute("DELETE FROM sparklings WHERE key=? AND tag=?", (key, t))
-        self._dump_json()
         return self.info(key)
 
     def meal_create(self, name: str, keys=(), note: str = "") -> dict:
@@ -351,7 +284,6 @@ class Manager:
         with self.db:
             self.db.execute("INSERT INTO meals VALUES(?,?,?)", (name, note, time.time()))
             self.db.executemany("INSERT OR IGNORE INTO meal_items VALUES(?,?)", [(name, k) for k in keys])
-        self._dump_json()
         return {"meal": name, "members": sorted(self._members(name))}
 
     def meal_add(self, meal: str, keys) -> dict:
@@ -360,7 +292,6 @@ class Manager:
             self._item(k)
         with self.db:
             self.db.executemany("INSERT OR IGNORE INTO meal_items VALUES(?,?)", [(meal, k) for k in keys])
-        self._dump_json()
         return {"meal": meal, "members": sorted(self._members(meal))}
 
     def meal_remove_item(self, meal: str, key: str) -> dict:
@@ -370,7 +301,6 @@ class Manager:
             raise ColdError(f"{key} is a direct child of meal {meal}; cannot detach it from the meal")
         with self.db:
             self.db.execute("DELETE FROM meal_items WHERE meal=? AND key=?", (meal, key))
-        self._dump_json()
         return {"meal": meal, "members": sorted(self._members(meal))}
 
     # ---------- delete ----------
@@ -386,7 +316,6 @@ class Manager:
             self.db.execute("DELETE FROM items WHERE key=?", (key,))
             self.db.execute("DELETE FROM sparklings WHERE key=?", (key,))
         freed = self.shelf.remove(r["journal"], key)
-        self._dump_json()
         return {"deleted": key, "freed": human(freed)}
 
     def delete_meal(self, name: str) -> dict:
@@ -398,7 +327,6 @@ class Manager:
         with self.db:
             n = self.db.execute("DELETE FROM meal_items WHERE meal=?", (name,)).rowcount
             self.db.execute("DELETE FROM meals WHERE name=?", (name,))
-        self._dump_json()
         return {"deleted_meal": name, "released_items": n, "note": "items kept in coldstorage"}
 
     # ---------- integrity ----------

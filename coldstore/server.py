@@ -43,6 +43,14 @@ def cold_restore_meal(meal: str, location: str, include_children: bool = True, f
 
 
 @mcp.tool()
+def cold_path(target: str, include_children: bool = True) -> dict:
+    """Get the absolute coldstorage path of a dump WITHOUT copying it, to read or load it in place.
+    target = item key, or meal name (all member files). Files are read-only: never edit, move or
+    delete them. Use cold_restore when you need your own writable copy."""
+    return M().locate(target, include_children)
+
+
+@mcp.tool()
 def cold_info(key: str) -> dict:
     """Full record of one item: recipe, sparklings, parent, meals, children count, size, hash."""
     return M().info(key)

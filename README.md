@@ -105,6 +105,7 @@ Use the `/dp` command, or call the `cold_*` tools directly.
 | `cold_store` | Copy one file into coldstorage and return its key. Takes journal, recipe, sparklings, note, related, meal. |
 | `cold_restore` | Copy one item out. |
 | `cold_restore_meal` | Copy every item of a meal out. |
+| `cold_path` | Return the coldstorage path of an item or meal so it can be used in place, without a copy. |
 | `cold_info`, `cold_list` | Show one item, or search by journal, sparklings, meal, text. |
 | `cold_journals`, `cold_meals` | Totals per journal and per meal. |
 | `cold_graph` | Tree with sizes for a meal or an item key. |
@@ -117,6 +118,7 @@ Use the `/dp` command, or call the `cold_*` tools directly.
 
 - **Parent.** `related` accepts an item key or a meal name. A meal parent also makes the item a member of that meal. `meal` adds membership without making the meal the parent.
 - **Restore location.** An existing folder, or a path ending in `/`, receives `<folder>/<original filename>`. Any other path is used as the exact file name. Existing files are never overwritten unless `force` is set.
+- **Use in place.** `cold_path` returns the absolute path of the stored file, or of every file in a meal, so a process can read or load a dump without copying it. Stored files are read-only (mode 444). Do not edit, move or delete them; `cold_verify` detects any change. If a process needs to change the data, use `cold_restore` to get its own copy. Deleting an item removes the file, so check that nothing is still reading it first.
 - **Meal restore.** Writes `<location>/<key>/<file>` for each item. It includes the descendants of members by default; pass `include_children=false` for members only.
 - **Graph.** A meal graph covers its members and all their descendants. An item graph shows its ancestors and descendants. Totals count each item once.
 - **Delete rules.** An item cannot be deleted while it has child items or belongs to a meal. A meal cannot be deleted while items have it as their parent. Deleting a meal removes only the grouping; its items stay in coldstorage.

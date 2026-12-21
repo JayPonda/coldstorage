@@ -172,6 +172,24 @@ class Manager:
             out.append({"key": k, "restored_to": str(dest)})
         return {"meal": meal, "count": len(out), "layout": "<location>/<key>/<file>", "items": out}
 
+    # ---------- locate (use in place, no copy) ----------
+    def locate(self, target: str, include_children: bool = True) -> dict:
+        """Absolute path of the stored file(s). Files are read-only; do not move or edit them.
+        target = item key (one path) or meal name (members, plus descendants by default)."""
+        if self.db.execute("SELECT 1 FROM items WHERE key=?", (target,)).fetchone():
+            keys = [target]
+        else:
+            self._meal(target)
+            keys = sorted(self._meal_nodes(target) if include_children else self._members(target))
+        out = []
+        for k in keys:
+            r = self._item(k)
+            p = self.shelf.path_of(r["journal"], k, r["filename"])
+            if not p.is_file():
+                raise ColdError(f"stored file missing for {k}: {p}")
+            out.append({"key": k, "path": str(p), "size_h": human(r["size"])})
+        return {"target": target, "read_only": True, "count": len(out), "items": out}
+
     # ---------- read ----------
     def info(self, key: str) -> dict:
         return self._view(self._item(key))

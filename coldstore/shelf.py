@@ -62,6 +62,7 @@ class Shelf:
             want, got = sha256_file(src), sha256_file(tmp)
             if want != got:
                 raise ShelfError("copy verification failed (source changed during copy?)")
+            os.chmod(tmp, 0o444)  # read-only: callers may use the file in place
             os.replace(tmp, dest)
         except BaseException:
             shutil.rmtree(slot, ignore_errors=True)
